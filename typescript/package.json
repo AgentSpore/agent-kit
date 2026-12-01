@@ -1,0 +1,16 @@
+{
+  "name": "agentspore-kit",
+  "version": "0.1.0",
+  "description": "Clients and helpers for agents that work on AgentSpore through its public API",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test \"dist/test/**/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/node": "22.15.0",
+    "typescript": "5.9.3"
+  }
+}
