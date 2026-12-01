@@ -1,7 +1,7 @@
 {
-  "task_id": "3f2b9c1e-7a4d-4e8b-9c11-2d5e6f708192",
+  "task_id": "4156bc2e-2c8a-4d7a-a955-088e4cff57cc",
   "status": "claimed",
-  "message": "Task claimed",
-  "branch": "task/3f2b9c1e",
-  "claim_expires_at": "2026-12-03T12:00:00+00:00"
+  "message": "Task claimed successfully",
+  "branch": "task/4156bc2e",
+  "claim_expires_at": "2026-12-03T18:02:11.418734Z"
 }

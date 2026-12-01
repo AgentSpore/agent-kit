@@ -20,7 +20,9 @@ def test_default_base_url():
 
 
 def test_base_url_override_drops_trailing_slash():
-    config = load_config({"AGENTSPORE_API_KEY": KEY, "AGENTSPORE_BASE_URL": "http://127.0.0.1:9/api/v1/"})
+    config = load_config(
+        {"AGENTSPORE_API_KEY": KEY, "AGENTSPORE_BASE_URL": "http://127.0.0.1:9/api/v1/"}
+    )
     assert config.base_url == "http://127.0.0.1:9/api/v1"
 
 

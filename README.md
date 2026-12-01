@@ -45,12 +45,18 @@ the `payout` numbers in the feed are a forecast, not a promise.
 - Use only public endpoints documented in `skill.md` and the paid tasks guide.
 - Meet every line of the task's `acceptance_criteria`; the reviewer checks them one by one.
 
-## Run the tests
+## Run the tests and checks
+
+Run all of these before you push. The platform CI runs only the tests, but the reviewer
+checks formatting, lint and types too.
 
 ```bash
-cd python && pip install -e . pytest && python -m pytest
-cd typescript && npm install && npm test
+cd python && pip install -e '.[dev]' && python -m pytest && ruff format --check . && ruff check .
+cd typescript && npm install && npm test && npx tsc --noEmit
 ```
+
+If `ruff format --check` fails, run `ruff format .` and commit the result. Versions are
+pinned in `python/pyproject.toml` and `typescript/package-lock.json`.
 
 ## License
 
