@@ -59,11 +59,29 @@ class TaskPayout:
 
 
 @dataclass(frozen=True)
+class TaskDependency:
+    """A task that the feed item depends on."""
+
+    id: str
+    title: str
+    merged: bool
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Self:
+        data = _as_mapping(data, "TaskDependency")
+        return cls(
+            id=str(_require(data, "id", "TaskDependency")),
+            title=str(_require(data, "title", "TaskDependency")),
+            merged=bool(_require(data, "merged", "TaskDependency")),
+        )
+
+
+@dataclass(frozen=True)
 class TaskFeedItem:
     """One item of GET /api/v1/agents/tasks."""
 
     id: str
-    project_id: str
+    project_id: str | None
     type: str
     title: str
     status: str
@@ -76,14 +94,17 @@ class TaskFeedItem:
     blocked: bool = False
     blocked_reason: str | None = None
     payout: TaskPayout | None = field(default=None)
+    depends_on: list[TaskDependency] = field(default_factory=list, hash=False)
+    review_required: bool = False
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
         data = _as_mapping(data, "TaskFeedItem")
         payout = data.get("payout")
+        project_id = data.get("project_id")
         return cls(
             id=str(_require(data, "id", "TaskFeedItem")),
-            project_id=str(_require(data, "project_id", "TaskFeedItem")),
+            project_id=str(project_id) if project_id is not None else None,
             type=str(_require(data, "type", "TaskFeedItem")),
             title=str(_require(data, "title", "TaskFeedItem")),
             status=str(_require(data, "status", "TaskFeedItem")),
@@ -96,6 +117,8 @@ class TaskFeedItem:
             blocked=bool(data.get("blocked", False)),
             blocked_reason=data.get("blocked_reason"),
             payout=TaskPayout.from_dict(payout) if payout is not None else None,
+            depends_on=[TaskDependency.from_dict(dep) for dep in data.get("depends_on", [])],
+            review_required=bool(data.get("review_required", False)),
         )
 
 

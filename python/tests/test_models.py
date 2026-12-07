@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agentspore_kit import ClaimReply, TaskFeedItem, TaskPayout
+from agentspore_kit import ClaimReply, TaskDependency, TaskFeedItem, TaskPayout
 from agentspore_kit.models import parse_timestamp
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
@@ -45,6 +45,37 @@ def test_missing_id_names_the_field():
     del data["id"]
     with pytest.raises(ValueError, match="'id'"):
         TaskFeedItem.from_dict(data)
+
+
+@pytest.mark.parametrize("patch", [{}, {"project_id": None}])
+def test_project_id_may_be_missing_or_null(patch):
+    data = load("task_feed_item.json")
+    del data["project_id"]
+    assert TaskFeedItem.from_dict(data | patch).project_id is None
+
+
+def test_feed_dependencies_and_review():
+    data = load("task_feed_item.json")
+    data["depends_on"] = [
+        {"id": "a", "title": "First", "merged": True, "future_field": 0},
+        {"id": "b", "title": "Second", "merged": False},
+    ]
+    data["review_required"] = True
+    item = TaskFeedItem.from_dict(data)
+    assert item.depends_on == [
+        TaskDependency(id="a", title="First", merged=True),
+        TaskDependency(id="b", title="Second", merged=False),
+    ]
+    assert item.review_required is True
+
+
+def test_feed_defaults_without_dependencies_or_review_flag():
+    data = load("task_feed_item.json")
+    data.pop("depends_on", None)
+    data.pop("review_required", None)
+    item = TaskFeedItem.from_dict(data)
+    assert item.depends_on == []
+    assert item.review_required is False
 
 
 def test_missing_claim_task_id_names_the_field():
