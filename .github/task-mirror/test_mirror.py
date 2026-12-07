@@ -538,3 +538,15 @@ def test_list_issues_reads_two_pages_and_skips_pull_requests():
     assert [i["number"] for i in issues][-1] == 101
     assert 100 not in [i["number"] for i in issues]
     assert issues[0]["labels"] == ["x"]
+
+
+def test_maintainer_label_survives_label_change(gh):
+    run([make_task()], gh)
+    gh.issues[0]["labels"].append("help wanted")
+    run([make_task(status="in_review")], gh)
+    assert {"help wanted", "in-review"} <= set(gh.issues[0]["labels"])
+
+
+def test_feed_url_carries_project_filter():
+    assert f"project_id={mirror.PROJECT_ID}" in mirror.FEED_URL
+    assert mirror.PROJECT_ID == "0ce3833f-1e01-48c7-b1b2-2a08d8ce6079"
