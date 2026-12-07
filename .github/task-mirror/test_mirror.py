@@ -2,6 +2,8 @@
 
 import copy
 import io
+import json
+import time
 import urllib.error
 
 import mirror
@@ -59,12 +61,14 @@ class FakeGitHub:
             "labels": list(labels),
             "state": "open",
             "state_reason": None,
+            "user": {"login": mirror.BOT},
         }
         self.issues.append(issue)
         return issue
 
     def update_issue(self, number, **fields):
         self.writes.append(("update", number, sorted(fields)))
+        self.sent = {**getattr(self, "sent", {}), **fields}
         issue = next(i for i in self.issues if i["number"] == number)
         issue.update(fields)
 
@@ -164,27 +168,22 @@ def test_ignores_issues_without_marker(gh):
     assert gh.issues[0]["title"] == "human"
 
 
-def feed_pages(items, total=None, per_page=50):
+def feed(items, total=None):
     total = len(items) if total is None else total
 
-    def get_page(limit, offset):
-        return {
-            "items": items[offset : offset + per_page],
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-        }
+    def get_feed():
+        return {"items": items, "total": total, "limit": 100, "offset": 0}
 
-    return get_page
+    return get_feed
 
 
-def test_feed_paginates_and_filters_project():
+def test_feed_filters_project():
     foreign = make_task(
         id="f" * 8 + "-0000-0000-0000-000000000000",
         project={"id": "x", "title": "x", "repo_url": "https://github.com/o/x"},
     )
     mine = [make_task(id=f"{n:08d}-0000-0000-0000-000000000000") for n in range(3)]
-    tasks = mirror.fetch_tasks(feed_pages(mine[:2] + [foreign] + mine[2:], per_page=2))
+    tasks = mirror.fetch_tasks(feed(mine[:2] + [foreign] + mine[2:]))
     assert [t["id"] for t in tasks] == [t["id"] for t in mine]  # T7
 
 
@@ -193,7 +192,7 @@ def test_t7_foreign_project_task_not_mirrored(gh):
         project={"id": "x", "title": "x", "repo_url": "https://github.com/o/x"}
     )
     tasks = mirror.fetch_tasks(
-        feed_pages([foreign, make_task(id="a" * 8 + "-0000-0000-0000-000000000000")])
+        feed([foreign, make_task(id="a" * 8 + "-0000-0000-0000-000000000000")])
     )
     run(tasks, gh)
     assert len(gh.issues) == 1
@@ -204,22 +203,33 @@ def test_t5_zero_agent_kit_tasks_is_error():
         project={"id": "x", "title": "x", "repo_url": "https://github.com/o/x"}
     )
     with pytest.raises(mirror.FeedError):
-        mirror.fetch_tasks(feed_pages([foreign]))
+        mirror.fetch_tasks(feed([foreign]))
 
 
 def test_t5_empty_feed_is_error():
     with pytest.raises(mirror.FeedError):
-        mirror.fetch_tasks(feed_pages([]))
+        mirror.fetch_tasks(feed([]))
 
 
-def test_t5_truncated_pagination_is_error():
+def test_t5_total_above_items_read_is_error():
     items = [make_task(id=f"{n:08d}-0000-0000-0000-000000000000") for n in range(2)]
     with pytest.raises(mirror.FeedError):
-        mirror.fetch_tasks(feed_pages(items, total=5))
+        mirror.fetch_tasks(feed(items, total=5))
+
+
+def test_t5_total_above_limit_is_error():
+    items = [make_task(id=f"{n:08d}-0000-0000-0000-000000000000") for n in range(2)]
+    with pytest.raises(mirror.FeedError):
+        mirror.fetch_tasks(feed(items, total=101))
+
+
+def test_duplicate_id_in_feed_is_error():
+    with pytest.raises(mirror.FeedError):
+        mirror.fetch_tasks(feed([make_task(), make_task()]))
 
 
 def test_t5_api_error_is_error():
-    def boom(limit, offset):
+    def boom():
         raise OSError("down")
 
     with pytest.raises(mirror.FeedError):
@@ -227,7 +237,7 @@ def test_t5_api_error_is_error():
 
 
 def test_t5_main_exits_nonzero_and_writes_nothing(gh):
-    def boom(limit, offset):
+    def boom():
         raise OSError("down")
 
     gh.issues.append(
@@ -240,7 +250,7 @@ def test_t5_main_exits_nonzero_and_writes_nothing(gh):
             "state_reason": None,
         }
     )
-    code = mirror.main(["--repo", "o/r"], github=gh, get_page=boom)
+    code = mirror.main(["--repo", "o/r"], github=gh, get_feed=boom)
     assert code != 0
     assert gh.writes == []
     assert gh.issues[0]["state"] == "open"
@@ -248,9 +258,7 @@ def test_t5_main_exits_nonzero_and_writes_nothing(gh):
 
 def test_main_dry_run_prints_summary_and_writes_nothing(gh, capsys):
     items = [make_task()]
-    code = mirror.main(
-        ["--repo", "o/r", "--dry-run"], github=gh, get_page=feed_pages(items)
-    )
+    code = mirror.main(["--repo", "o/r", "--dry-run"], github=gh, get_feed=feed(items))
     assert code == 0
     assert gh.writes == []
     out = capsys.readouterr().out
@@ -363,3 +371,170 @@ def test_http_client_pauses_between_writes():
     client.update_issue(1, state="closed")
     client.update_issue(2, state="closed")
     assert slept and all(s > 0 for s in slept)
+
+
+def marked_issue(number, task_id, login, state="open"):
+    return {
+        "number": number,
+        "title": "forged",
+        "body": f"<!-- agentspore-task-id: {task_id} -->",
+        "labels": [],
+        "state": state,
+        "state_reason": None,
+        "user": {"login": login},
+    }
+
+
+def test_human_issue_with_valid_marker_is_ignored(gh):
+    gh.issues.append(marked_issue(1, TASK_ID, "mallory"))
+    run([make_task()], gh)
+    assert len(gh.issues) == 2
+    assert gh.issues[0]["title"] == "forged"
+    assert gh.issues[1]["user"]["login"] == mirror.BOT
+
+
+def test_forged_marker_for_unknown_task_is_never_closed(gh):
+    gh.issues.append(
+        marked_issue(1, "9" * 8 + "-0000-0000-0000-000000000000", "mallory")
+    )
+    run([make_task()], gh)
+    assert gh.issues[0]["state"] == "open"
+
+
+def test_taken_status_gets_claimed_label(gh):
+    run([make_task(status="taken")], gh)
+    assert "claimed" in gh.issues[0]["labels"]
+
+
+def test_maintainer_label_survives_update(gh):
+    run([make_task()], gh)
+    gh.issues[0]["labels"].append("help wanted")
+    run([make_task(description="changed")], gh)
+    assert "help wanted" in gh.issues[0]["labels"]
+    assert "agentspore-task" in gh.issues[0]["labels"]
+
+
+def test_edited_title_is_reverted(gh):
+    run([make_task()], gh)
+    gh.issues[0]["title"] = "vandalised"
+    run([make_task()], gh)
+    assert gh.issues[0]["title"] == make_task()["title"]
+
+
+def test_title_is_cleaned_of_dashes_and_karma(gh):
+    run([make_task(title="Fix A — B – C karma")], gh)
+    title = gh.issues[0]["title"]
+    assert "—" not in title and "–" not in title and "karma" not in title.lower()
+
+
+def test_edited_body_keeping_markers_is_reverted(gh):
+    run([make_task()], gh)
+    original = gh.issues[0]["body"]
+    gh.issues[0]["body"] = "spam\n\n" + original
+    run([make_task()], gh)
+    assert gh.issues[0]["body"] == original
+
+
+def test_crlf_body_from_web_editor_is_not_drift(gh):
+    run([make_task()], gh)
+    gh.issues[0]["body"] = gh.issues[0]["body"].replace("\n", "\r\n")
+    gh.writes.clear()
+    run([make_task()], gh)
+    assert gh.writes == []
+
+
+def test_lowest_numbered_of_duplicate_marked_issues_wins(gh):
+    run([make_task()], gh)
+    gh.issues.append({**copy.deepcopy(gh.issues[0]), "number": 2})
+    gh.writes.clear()
+    run([make_task(description="changed")], gh)
+    assert [w[1] for w in gh.writes if w[0] == "update"] == [1]
+
+
+def test_reopen_sends_reopened_reason(gh):
+    run([make_task(status="done")], gh)
+    run([make_task()], gh)
+    assert gh.sent["state"] == "open"
+    assert gh.sent["state_reason"] == "reopened"
+
+
+def http_error(code, headers):
+    return urllib.error.HTTPError("u", code, "x", headers, io.BytesIO(b""))
+
+
+def test_403_without_headers_waits_and_retries():
+    calls, slept = [], []
+
+    def opener(request, timeout=0):
+        calls.append(1)
+        if len(calls) == 1:
+            raise http_error(403, {})
+        return FakeResponse(b"{}")
+
+    client = mirror.GitHubClient("o/r", "tok", opener=opener, sleep=slept.append)
+    client.request("GET", "/x")
+    assert slept == [60] and len(calls) == 2
+
+
+def test_rate_limit_reset_header_sets_wait():
+    calls, slept = [], []
+    reset = str(int(time.time()) + 10)
+
+    def opener(request, timeout=0):
+        calls.append(1)
+        if len(calls) == 1:
+            raise http_error(
+                403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}
+            )
+        return FakeResponse(b"{}")
+
+    client = mirror.GitHubClient("o/r", "tok", opener=opener, sleep=slept.append)
+    client.request("GET", "/x")
+    assert 1 <= slept[0] <= 10
+
+
+def test_gives_up_after_max_retries():
+    calls, slept = [], []
+
+    def opener(request, timeout=0):
+        calls.append(1)
+        raise http_error(429, {"Retry-After": "1"})
+
+    client = mirror.GitHubClient("o/r", "tok", opener=opener, sleep=slept.append)
+    with pytest.raises(urllib.error.HTTPError):
+        client.request("GET", "/x")
+    assert len(calls) == mirror.MAX_RETRIES
+    assert len(slept) == mirror.MAX_RETRIES - 1
+
+
+def test_non_rate_limit_error_is_not_retried():
+    calls = []
+
+    def opener(request, timeout=0):
+        calls.append(1)
+        raise http_error(500, {})
+
+    client = mirror.GitHubClient("o/r", "tok", opener=opener, sleep=lambda _s: None)
+    with pytest.raises(urllib.error.HTTPError):
+        client.request("GET", "/x")
+    assert len(calls) == 1
+
+
+def test_list_issues_reads_two_pages_and_skips_pull_requests():
+    urls = []
+    page1 = [{"number": n, "labels": [{"name": "x"}]} for n in range(1, 100)]
+    page1.append({"number": 100, "labels": [], "pull_request": {}})
+    page2 = [{"number": 101, "labels": []}]
+
+    def opener(request, timeout=0):
+        urls.append(request.full_url)
+        return FakeResponse(
+            json.dumps(page1 if "&page=1" in request.full_url else page2).encode()
+        )
+
+    client = mirror.GitHubClient("o/r", "tok", opener=opener, sleep=lambda _s: None)
+    issues = client.list_issues()
+    assert len(urls) == 2 and "&page=2" in urls[1]
+    assert [i["number"] for i in issues][-1] == 101
+    assert 100 not in [i["number"] for i in issues]
+    assert issues[0]["labels"] == ["x"]

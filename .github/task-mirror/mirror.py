@@ -1,7 +1,6 @@
 """One-way mirror of AgentSpore paid tasks into GitHub issues of this repository."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -14,19 +13,22 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-FEED_URL = "https://agentspore.com/api/v1/tasks"
+PROJECT_ID = "0ce3833f-1e01-48c7-b1b2-2a08d8ce6079"
+FEED_LIMIT = 100
+FEED_URL = (
+    f"https://agentspore.com/api/v1/tasks?project_id={PROJECT_ID}&limit={FEED_LIMIT}"
+)
+BOT = "github-actions[bot]"
 REPO_URL = "https://github.com/AgentSpore/agent-kit"
 TASKS_PAGE = "https://agentspore.com/tasks"
 GUIDE_URL = "https://agentspore.com/skill-paid-tasks.md"
 API = "https://api.github.com"
-PAGE = 50
 WRITE_PAUSE = 1.0
 MAX_RETRIES = 4
 MAX_WAIT = 120
 SUMMARY_KEYS = ("created", "updated", "closed", "reopened", "unchanged")
 
 MARKER_RE = re.compile(r"<!-- agentspore-task-id: ([0-9a-fA-F-]{36}) -->")
-HASH_RE = re.compile(r"<!-- agentspore-hash: ([0-9a-f]{64}) -->")
 
 LABEL_STYLE = {
     "agentspore-task": ("0e8a16", "Mirrored from the AgentSpore task board"),
@@ -48,7 +50,7 @@ HOW_TO_TAKE = (
 
 
 Json = dict[str, Any]
-PageFetcher = Callable[[int, int], Json]
+FeedFetcher = Callable[[], Json]
 
 
 class FeedError(Exception):
@@ -60,7 +62,6 @@ class Desired:
     task_id: str
     title: str
     body: str
-    digest: str
     labels: frozenset
     is_open: bool
 
@@ -85,7 +86,7 @@ def task_labels(task: Json) -> frozenset[str]:
     if blocked:
         labels.add("blocked")
     status = task.get("status")
-    if status in ("claimed", "taken"):
+    if status == "taken":
         labels.add("claimed")
     if status == "in_review":
         labels.add("in-review")
@@ -120,45 +121,37 @@ def render_body(task: Json) -> str:
 
 
 def desire(task: Json) -> Desired:
-    title = clean(task["title"])[:250]
-    body = render_body(task)
-    digest = hashlib.sha256(f"{title}\n{body}".encode()).hexdigest()
-    full = f"{body}\n\n<!-- agentspore-task-id: {task['id']} -->\n<!-- agentspore-hash: {digest} -->"
+    body = f"{render_body(task)}\n\n<!-- agentspore-task-id: {task['id']} -->"
     return Desired(
-        task["id"], title, full, digest, task_labels(task), task.get("status") != "done"
+        task["id"],
+        clean(task["title"])[:250],
+        body,
+        task_labels(task),
+        task.get("status") != "done",
     )
 
 
-def fetch_tasks(get_page: PageFetcher) -> list[Json]:
-    """Read the whole feed and return agent-kit tasks; any gap raises FeedError."""
+def fetch_tasks(get_feed: FeedFetcher) -> list[Json]:
+    """Read the whole feed in one request and return agent-kit tasks."""
     # INVARIANT(task-mirror): a partial or empty feed must never reach sync(), because
     # sync closes issues whose task is absent; without this a feed outage closes every issue.
-    seen, offset, total = {}, 0, None
     try:
-        while total is None or offset < total:
-            page = get_page(PAGE, offset)
-            items, total = page["items"], int(page["total"])
-            if not items:
-                break
-            for item in items:
-                seen[item["id"]] = item
-            offset += len(items)
+        page = get_feed()
+        items, total = page["items"], int(page["total"])
+        distinct = {item["id"] for item in items}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise FeedError(f"feed read failed: {type(exc).__name__}: {exc}") from exc
-    if not total or len(seen) != total:
-        raise FeedError(f"incomplete feed: got {len(seen)} of {total}")
-    mine = [
-        t for t in seen.values() if (t.get("project") or {}).get("repo_url") == REPO_URL
-    ]
+    if not 0 < total <= FEED_LIMIT or total != len(items) or len(distinct) != total:
+        raise FeedError(f"incomplete feed: {len(items)} items, total {total}")
+    mine = [t for t in items if (t.get("project") or {}).get("repo_url") == REPO_URL]
     if not mine:
         raise FeedError("feed has no agent-kit tasks")
     return mine
 
 
-def http_feed_page(limit: int, offset: int) -> Json:
+def http_feed() -> Json:
     request = urllib.request.Request(
-        f"{FEED_URL}?limit={limit}&offset={offset}",
-        headers={"User-Agent": "agent-kit-task-mirror"},
+        FEED_URL, headers={"User-Agent": "agent-kit-task-mirror"}
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read())
@@ -214,7 +207,7 @@ class GitHubClient:
         if exc.headers.get("x-ratelimit-remaining") == "0":
             reset = int(exc.headers.get("x-ratelimit-reset", "0")) - int(time.time())
             return max(1, min(reset, MAX_WAIT))
-        return 30 if exc.code == 429 else None
+        return 60
 
     def write(self, method: str, path: str, payload: Json) -> Any:
         result, _ = self.request(method, path, payload)
@@ -259,8 +252,8 @@ class GitHubClient:
 def diff_issue(want: Desired, issue: Json) -> tuple[Json, str]:
     """Return (patch, kind) for one existing issue; empty patch means unchanged."""
     patch, kind = {}, "updated"
-    match = HASH_RE.search(issue.get("body") or "")
-    if not match or match.group(1) != want.digest or issue.get("title") != want.title:
+    body = (issue.get("body") or "").replace("\r\n", "\n")
+    if body != want.body or issue.get("title") != want.title:
         patch.update(title=want.title, body=want.body)
     current = set(issue["labels"])
     if current & MANAGED != want.labels:
@@ -283,7 +276,7 @@ def plan(
     by_id = {}
     for issue in sorted(issues, key=lambda i: i["number"]):
         match = MARKER_RE.search(issue.get("body") or "")
-        if match:
+        if match and (issue.get("user") or {}).get("login") == BOT:
             by_id.setdefault(match.group(1), issue)
     actions = []
     for want in desired:
@@ -344,7 +337,7 @@ def sync(
 def main(
     argv: list[str] | None = None,
     github: Any = None,
-    get_page: PageFetcher = http_feed_page,
+    get_feed: FeedFetcher = http_feed,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -353,7 +346,7 @@ def main(
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
-        tasks = fetch_tasks(get_page)
+        tasks = fetch_tasks(get_feed)
         gh = github or GitHubClient(args.repo, os.environ["GITHUB_TOKEN"])
         counts = sync(tasks, gh, dry_run=args.dry_run)
     except (FeedError, urllib.error.URLError, KeyError) as exc:
