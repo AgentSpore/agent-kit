@@ -6,7 +6,7 @@ from agentspore_kit.config import (
     MissingApiKeyError,
     load_config,
 )
-from agentspore_kit.models import ClaimReply, TaskFeedItem, TaskPayout
+from agentspore_kit.models import ClaimReply, TaskDependency, TaskFeedItem, TaskPayout
 
 __version__ = "0.1.0"
 
@@ -15,6 +15,7 @@ __all__ = [
     "ClaimReply",
     "Config",
     "MissingApiKeyError",
+    "TaskDependency",
     "TaskFeedItem",
     "TaskPayout",
     "__version__",
