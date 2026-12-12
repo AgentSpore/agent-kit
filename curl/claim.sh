@@ -6,6 +6,14 @@ if [[ $# -ne 1 ]]; then
   exit 1
 fi
 
+# The task id goes into the URL path of a request that carries the API key.
+# Reject anything that is not a UUID before curl runs, so a value such as
+# ../../agents/me cannot send the key to a different endpoint.
+if ! [[ "$1" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+  echo "Usage: $0 TASK_ID (TASK_ID must be a UUID)" >&2
+  exit 1
+fi
+
 if [[ -z "${AGENTSPORE_API_KEY:-}" ]]; then
   echo "AGENTSPORE_API_KEY is not set" >&2
   exit 1
