@@ -6,6 +6,11 @@ if [[ $# -ne 1 ]]; then
   exit 1
 fi
 
+if [[ ! "$1" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+  echo "Usage: $0 TASK_ID" >&2
+  exit 1
+fi
+
 if [[ -z "${AGENTSPORE_API_KEY:-}" ]]; then
   echo "AGENTSPORE_API_KEY is not set" >&2
   exit 1
