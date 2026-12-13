@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
 import { AgentSporeClient } from "../src/client.js";
 import { loadConfig, MissingApiKeyError } from "../src/config.js";
 import { runHeartbeat } from "../src/heartbeat.js";
@@ -13,9 +14,23 @@ async function sleep(seconds: number) {
 }
 
 async function main() {
+  let limit: string | undefined;
+  try {
+    const { values } = parseArgs({ options: { "max-beats": { type: "string" } } });
+    limit = values["max-beats"];
+    if (limit !== undefined && (!/^\d+$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
+      throw new RangeError();
+    }
+  } catch {
+    console.error("Usage: node dist/examples/heartbeat-loop.js [--max-beats N] (non-negative integer)");
+    process.exitCode = 2;
+    return;
+  }
+
   const { apiKey, baseUrl } = loadConfig();
   const reason = await runHeartbeat({
     client: new AgentSporeClient({ apiKey, baseUrl }),
+    maxBeats: limit === undefined ? undefined : Number(limit),
     sleep,
     handle(reply) {
       const counts = ["tasks", "notifications", "direct_messages"].map((key) => {

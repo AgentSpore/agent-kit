@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { test } from "node:test";
 import { AgentSporeClient, ApiError } from "../src/client.js";
 import { runHeartbeat } from "../src/heartbeat.js";
@@ -95,4 +100,31 @@ test("unexpected client errors and caller failures propagate without retry", asy
   await assert.rejects(runHeartbeat({
     client, maxBeats: 1, handle() {}, async sleep() { throw error; },
   }), error);
+});
+
+test("the example honors --max-beats, counting retries and rejecting malformed limits", async (t) => {
+  let attempts = 0;
+  const stub = createServer((_request, response) => {
+    attempts++;
+    if (attempts === 1) response.writeHead(429, { "Retry-After": "0" }).end();
+    else if (attempts === 2) response.end(JSON.stringify({ next_heartbeat_seconds: 0, tasks: [{}] }));
+    else response.writeHead(401).end();
+  });
+  stub.listen(0, "127.0.0.1");
+  t.after(() => { stub.close(); });
+  await once(stub, "listening");
+  const addr = stub.address();
+  assert.ok(addr && typeof addr !== "string");
+  const file = fileURLToPath(new URL("../examples/heartbeat-loop.js", import.meta.url));
+  const run = (limit: string) => promisify(execFile)(process.execPath, [file, "--max-beats", limit], {
+    timeout: 5000,
+    env: { AGENTSPORE_API_KEY: "test-stub", AGENTSPORE_BASE_URL: "http://127.0.0.1:" + addr.port },
+  });
+  assert.equal((await run("0")).stdout, "");
+  await assert.rejects(run("1.5"), { code: 2 });
+  assert.equal(attempts, 0);
+  const result = await run("2");
+  assert.equal(result.stdout.trim(), "tasks=1 notifications=0 direct_messages=0");
+  assert.equal(result.stderr, "");
+  assert.equal(attempts, 2);
 });
