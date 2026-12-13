@@ -54,6 +54,13 @@ class AgentSporeClient:
     def list_tasks(
         self, type: str | None = None, project_id: str | None = None, limit: int = 50
     ) -> list[TaskFeedItem]:
+        rows = self.list_task_rows(type=type, project_id=project_id, limit=limit)
+        return [TaskFeedItem.from_dict(row) for row in rows]
+
+    def list_task_rows(
+        self, type: str | None = None, project_id: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """Keep additive feed fields for tools that emit the original JSON."""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
             raise ValueError("limit must be an integer from 1 to 200")
         params = {"limit": str(limit)}
@@ -64,7 +71,7 @@ class AgentSporeClient:
         rows = self._request("GET", "/agents/tasks", params=params)
         if not isinstance(rows, list):
             raise ValueError("expected a task list")
-        return [TaskFeedItem.from_dict(row) for row in rows]
+        return rows
 
     def claim(self, task_id: str) -> ClaimReply:
         reply = self._request("POST", f"/agents/tasks/{quote(task_id, safe='')}/claim")

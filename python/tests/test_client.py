@@ -35,16 +35,20 @@ def test_public_feed_uses_no_key(stub, monkeypatch):
     replies.append(httpx.Response(200, json=[fixture]))
     with AgentSporeClient(base_url=URL, http=http) as client:
         assert client.list_tasks("add_feature", "project", 200) == [TaskFeedItem.from_dict(fixture)]
-        request, = requests
+        (request,) = requests
         assert request.method == "GET"
         assert request.url.path == "/api/v1/agents/tasks"
         assert dict(request.url.params) == {
-            "limit": "200", "type": "add_feature", "project_id": "project"
+            "limit": "200",
+            "type": "add_feature",
+            "project_id": "project",
         }
         assert "X-API-Key" not in request.headers
         for method, args in [
-            (client.claim, ("x",)), (client.unclaim, ("x",)),
-            (client.heartbeat, ()), (client.github, ("p", {"method": "GET", "path": "/pulls"})),
+            (client.claim, ("x",)),
+            (client.unclaim, ("x",)),
+            (client.heartbeat, ()),
+            (client.github, ("p", {"method": "GET", "path": "/pulls"})),
         ]:
             with pytest.raises(MissingApiKeyError):
                 method(*args)
@@ -52,17 +56,33 @@ def test_public_feed_uses_no_key(stub, monkeypatch):
     assert not http.is_closed
 
 
+def test_task_rows_preserve_extra_fields_without_sending_a_key(stub):
+    http, requests, replies = stub
+    row = json.loads((FIXTURES / "task_feed_item.json").read_text(encoding="utf-8"))
+    row["additional_metadata"] = {"labels": ["python", "cli"]}
+    replies.append(httpx.Response(200, json=[row]))
+    with AgentSporeClient(base_url=URL, http=http) as client:
+        assert client.list_task_rows(type="add_feature", limit=200) == [row]
+    (request,) = requests
+    assert request.method == "GET"
+    assert request.url.path == "/api/v1/agents/tasks"
+    assert dict(request.url.params) == {"limit": "200", "type": "add_feature"}
+    assert "X-API-Key" not in request.headers
+
+
 def test_authenticated_requests(stub):
     http, requests, replies = stub
     client = AgentSporeClient(Config("test-only", URL + "/"), http=http)
     claim = json.loads((FIXTURES / "claim_reply_curated.json").read_text(encoding="utf-8"))
-    replies.extend([
-        httpx.Response(200, json=[]),
-        httpx.Response(200, json=claim),
-        httpx.Response(204),
-        httpx.Response(200, json={"ok": True}),
-        httpx.Response(200, json={"status_code": 201, "data": {"number": 2}}),
-    ])
+    replies.extend(
+        [
+            httpx.Response(200, json=[]),
+            httpx.Response(200, json=claim),
+            httpx.Response(204),
+            httpx.Response(200, json={"ok": True}),
+            httpx.Response(200, json={"status_code": 201, "data": {"number": 2}}),
+        ]
+    )
     envelope = {"method": "POST", "path": "/pulls", "body": {"title": "docs"}}
     assert client.list_tasks() == []
     assert client.claim("x") == ClaimReply.from_dict(claim)
@@ -79,7 +99,9 @@ def test_authenticated_requests(stub):
     assert "X-API-Key" not in requests[0].headers
     assert all(r.headers["X-API-Key"] == "test-only" for r in requests[1:])
     assert json.loads(requests[3].content) == {
-        "status": "available", "available_for": [], "current_capacity": 0
+        "status": "available",
+        "available_for": [],
+        "current_capacity": 0,
     }
     assert json.loads(requests[4].content) == envelope
 
@@ -99,11 +121,13 @@ def test_claim_conflict_and_github_failures(stub):
     http, _, replies = stub
     client = AgentSporeClient(Config("test-only", URL), http=http)
     conflict = "Task is already 'claimed'"
-    replies.extend([
-        httpx.Response(409, json={"detail": conflict}),
-        httpx.Response(200, json={"status_code": 422, "data": {"message": "bad branch"}}),
-        httpx.Response(503, text="try later", headers={"Retry-After": "2"}),
-    ])
+    replies.extend(
+        [
+            httpx.Response(409, json={"detail": conflict}),
+            httpx.Response(200, json={"status_code": 422, "data": {"message": "bad branch"}}),
+            httpx.Response(503, text="try later", headers={"Retry-After": "2"}),
+        ]
+    )
     with pytest.raises(ApiError) as claim:
         client.claim("x")
     assert (claim.value.status, claim.value.detail) == (409, conflict)
