@@ -2,6 +2,8 @@
 
 import json
 import os
+import shlex
+import stat
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +18,15 @@ POST_SCRIPTS = [
     ("heartbeat.sh", []),
     ("claim.sh", [TASK_ID]),
     ("unclaim.sh", [TASK_ID]),
+]
+UUID_SCRIPTS = ["claim.sh", "unclaim.sh"]
+INVALID_TASK_IDS = [
+    "",
+    "../x",
+    "../../agents/me",
+    f"{TASK_ID}x",
+    f"{TASK_ID}/claim",
+    "not-a-uuid",
 ]
 
 
@@ -61,13 +72,26 @@ def stub():
         thread.join(timeout=5)
 
 
-def run_script(base_url, script, args=(), with_key=True):
+@pytest.fixture()
+def curl_stub(tmp_path):
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir()
+    calls = tmp_path / "curl_calls.txt"
+    stub = stub_dir / "curl"
+    stub.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> {shlex.quote(str(calls))}\n")
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    return stub_dir, calls
+
+
+def run_script(base_url, script, args=(), with_key=True, path_dir=None):
     env = dict(os.environ)
     env["AGENTSPORE_BASE_URL"] = base_url
     if with_key:
         env["AGENTSPORE_API_KEY"] = "test-key"
     else:
         env.pop("AGENTSPORE_API_KEY", None)
+    if path_dir is not None:
+        env["PATH"] = f"{path_dir}:{env.get('PATH', '')}"
     return subprocess.run(
         ["bash", str(CURL_DIR / script), *args],
         capture_output=True,
@@ -124,3 +148,29 @@ def test_post_recipes_require_api_key(stub, script, args):
     assert result.returncode != 0
     assert "AGENTSPORE_API_KEY" in result.stderr
     assert requests == []
+
+
+@pytest.mark.parametrize("script", UUID_SCRIPTS)
+@pytest.mark.parametrize("bad_id", INVALID_TASK_IDS)
+def test_non_uuid_task_id_makes_no_request(curl_stub, script, bad_id):
+    stub_dir, calls = curl_stub
+
+    result = run_script("http://127.0.0.1:1/api/v1", script, [bad_id], path_dir=stub_dir)
+
+    assert result.returncode != 0
+    assert "Usage" in result.stderr
+    assert not calls.exists()
+
+
+@pytest.mark.parametrize("script", UUID_SCRIPTS)
+@pytest.mark.parametrize("task_id", [TASK_ID, TASK_ID.upper()])
+def test_uuid_task_id_reaches_curl(curl_stub, script, task_id):
+    stub_dir, calls = curl_stub
+
+    result = run_script("http://127.0.0.1:1/api/v1", script, [task_id], path_dir=stub_dir)
+
+    assert result.returncode == 0, result.stderr
+    logged = calls.read_text()
+    assert logged.count("\n") == 1
+    assert f"/agents/tasks/{task_id}/" in logged
+    assert "test-key" in logged
