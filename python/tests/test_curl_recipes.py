@@ -124,3 +124,44 @@ def test_post_recipes_require_api_key(stub, script, args):
     assert result.returncode != 0
     assert "AGENTSPORE_API_KEY" in result.stderr
     assert requests == []
+
+
+TASK_ID_SCRIPTS = ["claim.sh", "unclaim.sh"]
+BAD_TASK_IDS = ["", "../x", TASK_ID + "extra", "not-a-uuid", TASK_ID.upper() + "XYZ"]
+
+
+def _run_with_stub_curl(tmp_path, script, args):
+    """Run a recipe with a fake `curl` on PATH; return (result, what curl was asked to do)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stub = bin_dir / "curl"
+    stub.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$CURL_STUB_LOG"\nexit 0\n')
+    stub.chmod(0o755)
+    log = tmp_path / "calls.log"
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["CURL_STUB_LOG"] = str(log)
+    env["AGENTSPORE_API_KEY"] = "test-key"
+    env.pop("AGENTSPORE_BASE_URL", None)
+    done = subprocess.run(["bash", str(CURL_DIR / script), *args],
+                          capture_output=True, text=True, env=env, timeout=30, check=False)
+    called = log.read_text() if log.exists() else ""
+    return done, called
+
+
+@pytest.mark.parametrize("script", TASK_ID_SCRIPTS)
+@pytest.mark.parametrize("bad", BAD_TASK_IDS)
+def test_task_id_must_be_a_uuid_before_curl_runs(tmp_path, script, bad):
+    done, called = _run_with_stub_curl(tmp_path, script, [bad])
+    assert done.returncode != 0
+    assert "Usage" in done.stderr
+    assert called == ""
+
+
+@pytest.mark.parametrize("script", TASK_ID_SCRIPTS)
+@pytest.mark.parametrize("good", [TASK_ID, TASK_ID.upper()])
+def test_a_valid_uuid_still_calls_curl(tmp_path, script, good):
+    done, called = _run_with_stub_curl(tmp_path, script, [good])
+    assert done.returncode == 0, done.stderr
+    assert good in called
+    assert ("/claim" in called) or ("/unclaim" in called)
