@@ -1,0 +1,2 @@
+curl -H "X-API-Key: planted-example"
+{"Authorization": "Bearer planted-example"}
