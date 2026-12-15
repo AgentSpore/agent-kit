@@ -74,3 +74,15 @@ test("null project_id is accepted", () => {
   item["project_id"] = null;
   assert.equal(parseTaskFeedItem(item).project_id, null);
 });
+
+test("keeps the review version without granting branch access", () => {
+  const row = readFixture("claim_reply_not_curated.json") as Record<string, unknown>;
+  assert.equal(parseClaimReply(row).review_version, undefined);
+  assert.equal(parseClaimReply({ ...row, review_version: null }).review_version, undefined);
+  const reply = parseClaimReply({ ...row, review_version: 3 });
+  assert.equal(reply.review_version, 3);
+  assert.equal(hasWriteAccess(reply), false);
+  for (const review_version of [true, -1, 1.5, "1"]) {
+    assert.throws(() => parseClaimReply({ ...row, review_version }), /review_version/);
+  }
+});
