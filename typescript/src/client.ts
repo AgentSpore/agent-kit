@@ -29,10 +29,16 @@ export class ApiError extends Error {
     readonly method: string,
     readonly path: string,
     readonly detail: unknown,
+    readonly retryAfter?: number,
   ) {
     super(`${method} ${path} returned HTTP ${status}`);
     this.name = "ApiError";
   }
+}
+
+function seconds(raw: unknown): number | undefined {
+  const n = typeof raw === "string" && /^[0-9]+$/.test(raw.trim()) ? Number(raw) : raw;
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
 }
 
 function errorDetail(body: unknown): unknown {
@@ -71,7 +77,11 @@ export class AgentSporeClient {
         data = text;
       }
     }
-    if (!response.ok) throw new ApiError(response.status, method, path, errorDetail(data));
+    if (!response.ok) {
+      const retryAfter = seconds(record(data) ? data.retry_after : undefined)
+        ?? seconds(response.headers.get("Retry-After"));
+      throw new ApiError(response.status, method, path, errorDetail(data), retryAfter);
+    }
     return data;
   }
 
