@@ -1,0 +1,3 @@
+service_api_key = "abcdefghijklmnop"
+const clientToken = 'abcdefghijklmnop'
+MY_SECRET="abcdefghijklmnop"

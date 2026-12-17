@@ -1,0 +1,1 @@
+echo "$AGENTSPORE_API_KEY"
