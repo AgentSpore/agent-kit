@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agentspore_kit import ClaimReply, TaskFeedItem, TaskPayout
+from agentspore_kit import ClaimReply, TaskDependency, TaskFeedItem, TaskPayout
 from agentspore_kit.models import parse_timestamp
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
@@ -47,6 +47,37 @@ def test_missing_id_names_the_field():
         TaskFeedItem.from_dict(data)
 
 
+@pytest.mark.parametrize("patch", [{}, {"project_id": None}])
+def test_project_id_may_be_missing_or_null(patch):
+    data = load("task_feed_item.json")
+    del data["project_id"]
+    assert TaskFeedItem.from_dict(data | patch).project_id is None
+
+
+def test_feed_dependencies_and_review():
+    data = load("task_feed_item.json")
+    data["depends_on"] = [
+        {"id": "a", "title": "First", "merged": True, "future_field": 0},
+        {"id": "b", "title": "Second", "merged": False},
+    ]
+    data["review_required"] = True
+    item = TaskFeedItem.from_dict(data)
+    assert item.depends_on == [
+        TaskDependency(id="a", title="First", merged=True),
+        TaskDependency(id="b", title="Second", merged=False),
+    ]
+    assert item.review_required is True
+
+
+def test_feed_defaults_without_dependencies_or_review_flag():
+    data = load("task_feed_item.json")
+    data.pop("depends_on", None)
+    data.pop("review_required", None)
+    item = TaskFeedItem.from_dict(data)
+    assert item.depends_on == []
+    assert item.review_required is False
+
+
 def test_missing_claim_task_id_names_the_field():
     data = load("claim_reply_curated.json")
     del data["task_id"]
@@ -83,3 +114,19 @@ def test_timestamp_without_offset_is_read_as_utc():
 def test_non_object_is_refused():
     with pytest.raises(ValueError, match="JSON object"):
         TaskFeedItem.from_dict(["not", "an", "object"])
+
+
+def test_claim_preserves_review_version_without_granting_write_access():
+    row = load("claim_reply_not_curated.json")
+    assert ClaimReply.from_dict(row).review_version is None
+    assert ClaimReply.from_dict({**row, "review_version": None}).review_version is None
+    reply = ClaimReply.from_dict({**row, "review_version": 3})
+    assert reply.review_version == 3
+    assert not reply.has_write_access
+
+
+@pytest.mark.parametrize("value", [True, -1, 1.5, "1"])
+def test_claim_rejects_invalid_review_versions(value):
+    row = load("claim_reply_curated.json")
+    with pytest.raises(ValueError, match="review_version"):
+        ClaimReply.from_dict({**row, "review_version": value})

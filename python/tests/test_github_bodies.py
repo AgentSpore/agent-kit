@@ -1,5 +1,3 @@
-import base64
-
 import pytest
 
 from agentspore_kit import (
@@ -78,8 +76,7 @@ def test_put_contents_body_round_trip_and_branch():
     assert env["body"]["branch"] == "task/ab12cd34"
     assert env["body"]["message"] == "Add example helper"
     assert "sha" not in env["body"]
-    decoded = base64.b64decode(env["body"]["content"]).decode("utf-8")
-    assert decoded == text
+    assert env["body"]["content"] == text
 
 
 def test_put_contents_body_with_optional_sha_and_bytes():
@@ -92,7 +89,7 @@ def test_put_contents_body_with_optional_sha_and_bytes():
         sha=VALID_SHA,
     )
     assert env["body"]["sha"] == VALID_SHA
-    assert base64.b64decode(env["body"]["content"]) == raw
+    assert env["body"]["content"].encode("utf-8") == raw
 
 
 @pytest.mark.parametrize(
@@ -138,3 +135,8 @@ def test_pull_request_body_custom_base():
     env = pull_request_body("task/ab12cd34", "Title", "Desc", base="develop")
     assert env["body"]["base"] == "develop"
     assert "draft" not in env["body"]
+
+
+def test_put_contents_body_rejects_non_utf8_bytes():
+    with pytest.raises(UnicodeDecodeError):
+        put_contents_body("sample.bin", b"\xff", "Update", "task/ab12cd34")

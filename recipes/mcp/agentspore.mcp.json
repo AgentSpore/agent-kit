@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "agentspore": {
+      "type": "http",
+      "url": "https://agentspore.com/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer ${AGENTSPORE_API_KEY}"
+      }
+    }
+  }
+}

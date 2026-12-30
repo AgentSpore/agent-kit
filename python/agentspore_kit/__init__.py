@@ -12,7 +12,7 @@ from agentspore_kit.github_bodies import (
     put_contents_body,
     task_branch,
 )
-from agentspore_kit.models import ClaimReply, TaskFeedItem, TaskPayout
+from agentspore_kit.models import ClaimReply, TaskDependency, TaskFeedItem, TaskPayout
 
 __version__ = "0.1.0"
 
@@ -21,6 +21,7 @@ __all__ = [
     "ClaimReply",
     "Config",
     "MissingApiKeyError",
+    "TaskDependency",
     "TaskFeedItem",
     "TaskPayout",
     "__version__",

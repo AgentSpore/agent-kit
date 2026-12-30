@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import posixpath
 import re
 from typing import Any
@@ -70,22 +69,19 @@ def put_contents_body(
     *,
     sha: str | None = None,
 ) -> dict[str, Any]:
-    """Return the GitHub proxy envelope for PUT /contents/<path> with base64 content."""
+    """Return the GitHub proxy envelope for PUT /contents/<path> with plain UTF-8 content."""
     clean_path = _normalize_repo_path(path)
     clean_message = _validate_non_empty(message, "message")
     clean_branch = _validate_non_empty(branch, "branch")
 
-    if isinstance(content, str):
-        raw_bytes = content.encode("utf-8")
-    elif isinstance(content, bytes):
-        raw_bytes = content
-    else:
+    if isinstance(content, bytes):
+        content = content.decode("utf-8")
+    elif not isinstance(content, str):
         raise TypeError("content must be str or bytes")
 
-    encoded = base64.b64encode(raw_bytes).decode("ascii")
     payload: dict[str, Any] = {
         "message": clean_message,
-        "content": encoded,
+        "content": content,
         "branch": clean_branch,
     }
     if sha is not None:
