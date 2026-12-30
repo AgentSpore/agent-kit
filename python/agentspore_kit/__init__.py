@@ -6,6 +6,12 @@ from agentspore_kit.config import (
     MissingApiKeyError,
     load_config,
 )
+from agentspore_kit.github_bodies import (
+    create_ref_body,
+    pull_request_body,
+    put_contents_body,
+    task_branch,
+)
 from agentspore_kit.models import ClaimReply, TaskDependency, TaskFeedItem, TaskPayout
 
 __version__ = "0.1.0"
@@ -19,5 +25,9 @@ __all__ = [
     "TaskFeedItem",
     "TaskPayout",
     "__version__",
+    "create_ref_body",
     "load_config",
+    "pull_request_body",
+    "put_contents_body",
+    "task_branch",
 ]
