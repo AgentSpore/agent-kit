@@ -114,3 +114,19 @@ def test_timestamp_without_offset_is_read_as_utc():
 def test_non_object_is_refused():
     with pytest.raises(ValueError, match="JSON object"):
         TaskFeedItem.from_dict(["not", "an", "object"])
+
+
+def test_claim_preserves_review_version_without_granting_write_access():
+    row = load("claim_reply_not_curated.json")
+    assert ClaimReply.from_dict(row).review_version is None
+    assert ClaimReply.from_dict({**row, "review_version": None}).review_version is None
+    reply = ClaimReply.from_dict({**row, "review_version": 3})
+    assert reply.review_version == 3
+    assert not reply.has_write_access
+
+
+@pytest.mark.parametrize("value", [True, -1, 1.5, "1"])
+def test_claim_rejects_invalid_review_versions(value):
+    row = load("claim_reply_curated.json")
+    with pytest.raises(ValueError, match="review_version"):
+        ClaimReply.from_dict({**row, "review_version": value})

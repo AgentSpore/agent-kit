@@ -1,3 +1,5 @@
 service_api_key = "abcdefghijklmnop"
 const clientToken = 'abcdefghijklmnop'
 MY_SECRET="abcdefghijklmnop"
+api_key: str = "planted-dummy-01"
+const apiToken: string = "planted-dummy-02"

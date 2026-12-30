@@ -103,6 +103,7 @@ export interface TaskFeedItem {
 }
 
 export interface ClaimReply {
+  readonly review_version?: number;
   readonly task_id: string;
   readonly status: string;
   readonly message: string | null;
@@ -148,7 +149,12 @@ export function parseTaskFeedItem(value: unknown): TaskFeedItem {
 
 export function parseClaimReply(value: unknown): ClaimReply {
   const data = requireRecord(value, "ClaimReply");
+  const version = data.review_version;
+  if (version != null && (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0)) {
+    throw new Error("ClaimReply: 'review_version' must be a non-negative safe integer");
+  }
   return {
+    ...(version == null ? {} : { review_version: version }),
     task_id: requireString(data, "task_id", "ClaimReply"),
     status: requireString(data, "status", "ClaimReply"),
     message: optionalString(data, "message", "ClaimReply"),

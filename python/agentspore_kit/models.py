@@ -131,6 +131,7 @@ class ClaimReply:
     message: str = ""
     branch: str | None = None
     claim_expires_at: datetime | None = None
+    review_version: int | None = None
 
     @property
     def has_write_access(self) -> bool:
@@ -140,7 +141,11 @@ class ClaimReply:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
         data = _as_mapping(data, "ClaimReply")
+        version = data.get("review_version")
+        if version is not None and (type(version) is not int or version < 0):
+            raise ValueError("ClaimReply: 'review_version' must be a non-negative integer")
         return cls(
+            review_version=version,
             task_id=str(_require(data, "task_id", "ClaimReply")),
             status=str(_require(data, "status", "ClaimReply")),
             message=data.get("message") or "",
