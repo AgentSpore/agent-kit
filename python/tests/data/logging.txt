@@ -1,0 +1,7 @@
+printf '%s' "${AGENTSPORE_API_KEY}"
+print(os.environ["AGENTSPORE_API_KEY"])
+logger.warning("%s", os.getenv('AGENTSPORE_API_KEY'))
+console.error(process.env.AGENTSPORE_API_KEY)
+console.log(process.env["AGENTSPORE_API_KEY"])
+log.info(config.api_key)
+console.log(config.apiKey)
